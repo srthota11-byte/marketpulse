@@ -1,0 +1,120 @@
+name: Verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        python: ['3.12.16', '3.13.18']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      UV_NO_ENV_FILE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.10'
+          python-version: ${{ matrix.python }}
+          enable-cache: false
+      - run: uv sync --locked --python "${{ matrix.python }}"
+      - run: uv run --locked --offline ruff check .
+      - run: uv run --locked --offline ruff format --check .
+      - run: uv run --locked --offline pytest
+      - run: uv build --no-sources --out-dir "$RUNNER_TEMP/marketpulse-dist"
+      - run: uv run --locked --offline python scripts/publication_snapshot.py packages "$RUNNER_TEMP/marketpulse-dist"
+
+  frontend-and-demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      UV_NO_ENV_FILE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.10'
+          python-version: '3.12.16'
+          enable-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - run: uv sync --locked --python 3.12.16
+      - run: npm --prefix frontend ci --ignore-scripts
+      - run: npm --prefix frontend run lint
+      - run: npm --prefix frontend run typecheck
+      - run: npm --prefix frontend test
+      - run: npm --prefix frontend run build
+      - run: uv run --locked --offline python scripts/smoke_demo.py
+
+  dependency-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      UV_NO_ENV_FILE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.10'
+          python-version: '3.12.16'
+          enable-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - name: Audit locked Python dependencies
+        run: |
+          uv export --locked --quiet --no-emit-project -o "$RUNNER_TEMP/python-requirements.txt"
+          uvx --isolated --python 3.12.16 --from pip-audit==2.10.1 pip-audit \
+            --require-hashes --disable-pip -r "$RUNNER_TEMP/python-requirements.txt"
+      - name: Audit the npm lockfile including development dependencies
+        run: npm --prefix frontend audit --package-lock-only
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.10'
+          python-version: '3.12.16'
+          enable-cache: false
+      - name: Stage and verify the reviewed publication snapshot
+        run: |
+          uv run --no-project --offline --python 3.12.16 python scripts/publication_snapshot.py build "$RUNNER_TEMP/marketpulse-public"
+          uv run --no-project --offline --python 3.12.16 python scripts/publication_snapshot.py verify "$RUNNER_TEMP/marketpulse-public"
+      - name: Scan Git history with redacted output
+        working-directory: ${{ runner.temp }}
+        env:
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl --fail --silent --show-error --location \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            -o gitleaks.tar.gz
+          printf '%s  %s\n' "$GITLEAKS_SHA256" gitleaks.tar.gz | sha256sum --check
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks git --redact=100 --log-opts=--all --no-banner --config "$GITHUB_WORKSPACE/.gitleaks.toml" "$GITHUB_WORKSPACE"
+          ./gitleaks dir --redact=100 --no-banner --config "$GITHUB_WORKSPACE/.gitleaks.toml" "$RUNNER_TEMP/marketpulse-public"
