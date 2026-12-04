@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from market_anomaly.operations.acquisition import market_session
 from market_anomaly.operations.evidence import get, study_status
+from market_anomaly.operations.health import daily_health, state_for_daily
 from market_anomaly.operations.launcher import DEFAULT_SETTINGS, read_config
 from market_anomaly.operations.local import (
     Inbox,
@@ -242,7 +243,16 @@ def create_app(
         market = market_session(now)
         recorder = lease_status(store)
         mode = current.get("mode") or last.get("mode") or "unconfigured"
+        health, readiness = daily_health(store, current.get("namespace"))
         state = operating_state(mode, current, last, market, recorder, now)
+        if health or readiness:
+            state = state_for_daily(health, recorder, market, now)
+        elif current.get("operation") == "warmup":
+            state = (
+                "Historical warm-up"
+                if current["status"] != "degraded"
+                else "Historical backfill interrupted"
+            )
         return SystemStatus(
             version=app.version,
             mode=mode,
@@ -266,6 +276,8 @@ def create_app(
             stale_symbols=last.get("stale_securities", []),
             session=json_record(market),
             recorder=json_record(recorder),
+            session_health=health,
+            detector_readiness=readiness,
             database="available",
             schema_version=revision,
             limitations=[

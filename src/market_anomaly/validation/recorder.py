@@ -9,6 +9,7 @@ from math import ceil
 from statistics import median
 from time import perf_counter
 
+from market_anomaly.operations.warmup import summarize_readiness
 from market_anomaly.research.contracts import Availability, Clock, Observation, Series, Slot, utc
 from market_anomaly.research.events import fingerprint
 from market_anomaly.research.replay import Method, ReplayEngine, ReplaySettings, replay_batches
@@ -24,9 +25,11 @@ def values(row: Observation) -> tuple:
 def status(store: ResearchStore, namespace: str | None = None) -> dict:
     with store.connect() as db:
         row = db.execute(
-            "SELECT * FROM acquisition_log ORDER BY id DESC LIMIT 1"
+            "SELECT * FROM acquisition_log WHERE operation!='session health' "
+            "ORDER BY id DESC LIMIT 1"
             if namespace is None
-            else "SELECT * FROM acquisition_log WHERE namespace=? ORDER BY id DESC LIMIT 1",
+            else "SELECT * FROM acquisition_log WHERE namespace=? AND operation!='session health' "
+            "ORDER BY id DESC LIMIT 1",
             () if namespace is None else (namespace,),
         ).fetchone()
         if row is None:
@@ -142,9 +145,16 @@ class Recorder:
         publish: Callable | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         discovery=None,
+        warmup_slots: tuple[Slot, ...] = (),
+        benchmark: Series | None = None,
         scope: str = "watchlist",
     ):
-        self.store, self.series, self.slots, self.transport = store, series, slots, transport
+        self.store, self.series, self.slots, self.transport = (
+            store,
+            series,
+            (*warmup_slots, *slots),
+            transport,
+        )
         self.mode, self.now = mode, now
         self.settings = settings or ReplaySettings(clock=Clock.OBSERVED)
         self.guard, self.publish, self.use_known_actions = guard, publish, use_known_actions
@@ -158,13 +168,20 @@ class Recorder:
         )
         if discovery is not None:
             seed = (*seed, scope, asdict(discovery.settings))
+        if warmup_slots:
+            seed = (*seed, warmup_slots[0].start, benchmark.key if benchmark else None)
+        self.report_readiness = bool(warmup_slots)
+        self.action_sessions = {}
         self.namespace = fingerprint(seed)
         self.engine = ReplayEngine(
-            slots,
+            self.slots,
             series,
             (Method.DIRECTIONAL,),
             self.settings,
             retain_features=True,
+            decision_start=slots[0].session,
+            benchmark=benchmark,
+            monitor_benchmark=benchmark is not None,
             candidate_gate=discovery,
         )
         self.tracker = self.engine.trackers[Method.DIRECTIONAL]
@@ -178,8 +195,8 @@ class Recorder:
             for item in series
             for row in store.versions(
                 item,
-                slots[0].start,
-                slots[-1].start,
+                self.slots[0].start,
+                self.slots[-1].start,
                 cutoff,
                 Clock.OBSERVED,
             )
@@ -205,6 +222,10 @@ class Recorder:
             last,
         ):
             self.engine.advance(batch)
+            for action in batch.actions:
+                self.action_sessions.setdefault(action.security_id, set()).add(
+                    action.effective_session
+                )
             for row in batch.observations:
                 self.last_received[row.series] = row.observed_at
 
@@ -347,6 +368,7 @@ class Recorder:
         interpreted = perf_counter()
         added = self._save(a0, t0)
         delivery = []
+        duplicate_inbox_attempts = 0
         if self.publish:
             evidence = {
                 (feature.bar.series, feature.bar.slot.start): feature
@@ -358,6 +380,19 @@ class Recorder:
                 )
                 if outcome == "delivered":
                     delivery.append(perf_counter() - interpreted)
+                elif outcome == "duplicate":
+                    duplicate_inbox_attempts += 1
+        readiness = (
+            summarize_readiness(
+                self.engine.feature_history,
+                self.settings.directional,
+                self.engine.grid,
+                self.engine.visible,
+                self.action_sessions,
+            )
+            if self.report_readiness
+            else None
+        )
         self.engine.feature_history.clear()
         dashboard_ready = perf_counter()
         expected_slots = tuple(slot for slot in slots if slot.end <= until)
@@ -381,10 +416,14 @@ class Recorder:
             "received": len(fetched),
             "inserted": inserted,
             "new_alerts": added,
+            "duplicate_alert_attempts": max(
+                len(self.tracker.alerts) - a0 - added, duplicate_inbox_attempts
+            ),
             "missing_or_no_eligible_trades": {
                 symbol: len(expected_slots) - count for symbol, count in covered.items()
             },
             "last_received": end_receipt,
+            "persisted_at": persisted_at if inserted else None,
             "covered_through": utc(until),
             "expected_slots_in_poll": len(expected_slots) * len(self.series),
             "latest_observation_end": latest_complete.slot.end if latest_complete else None,
@@ -404,6 +443,7 @@ class Recorder:
             if latest_complete
             else None,
             "active_events": len(self.tracker.active_events()),
+            **({"readiness": readiness} if readiness is not None else {}),
             "after_fetch_to_persist_s": saved - started,
             "persist_to_detection_s": interpreted - saved,
             "detection_to_database_ready_s": dashboard_ready - interpreted,

@@ -63,3 +63,13 @@ The scanner, radar, and stock investigation at a 390-pixel viewport width show t
 - [Mobile scanner](media/mobile-scanner.png)
 - [Mobile radar](media/mobile-radar.png)
 - [Mobile stock investigation](media/mobile-stock-investigation.png)
+
+## Strategy Lab
+
+The fictional report demonstrates portfolio outcomes, budget comparisons and uncertainty.
+
+![Synthetic Strategy Lab portfolio results](media/strategy-lab.png)
+
+![Synthetic movement intelligence](media/movement-intelligence.png)
+
+![Synthetic movement intelligence on a mobile viewport](media/mobile-movement-intelligence.png)

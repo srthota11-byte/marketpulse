@@ -3,11 +3,15 @@
 import json
 import os
 import random
+import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from datetime import UTC, datetime
+from errno import ENETDOWN, ENETUNREACH
+from socket import gaierror
 from time import monotonic, perf_counter, sleep
 from typing import Protocol
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request
 
@@ -48,6 +52,34 @@ def credentials_present() -> bool:
     return all(bool(os.environ.get(name)) for name in ALPACA_KEYS)
 
 
+class SessionRequestBudget:
+    """Reserve each HTTP attempt durably so a restarted worker cannot reset its cap."""
+
+    def __init__(self, path: str, limit: int):
+        self.path = path
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS request_budget ("
+                "id INTEGER PRIMARY KEY CHECK(id=1), maximum INTEGER, used INTEGER)"
+            )
+            maximum, used = db.execute(
+                "INSERT INTO request_budget VALUES (1, ?, 0) ON CONFLICT(id) DO UPDATE "
+                "SET maximum=min(maximum,excluded.maximum) RETURNING maximum,used",
+                (limit,),
+            ).fetchone()
+        self.remaining = max(0, maximum - used)
+
+    def reserve(self) -> int:
+        with closing(sqlite3.connect(self.path)) as db, db:
+            row = db.execute(
+                "UPDATE request_budget SET used=used+1 WHERE id=1 AND used<maximum "
+                "RETURNING maximum-used"
+            ).fetchone()
+        if row is None:
+            raise AcquisitionError("local request budget exhausted")
+        return row[0]
+
+
 class Alpaca:
     def __init__(
         self,
@@ -67,13 +99,27 @@ class Alpaca:
         keys = keys or tuple(os.environ.get(name, "") for name in ALPACA_KEYS)
         if len(keys) != len(ALPACA_KEYS) or not all(map(valid_header_token, keys)):
             raise AcquisitionError("market-data credentials missing or invalid")
-        self.feed, self.rate, self.remaining = feed, rate, request_budget
+        self.feed, self.rate = feed, rate
+        ledger = os.getenv("MARKETPULSE_SESSION_REQUESTS")
+        self._session_budget = SessionRequestBudget(ledger, request_budget) if ledger else None
+        self.remaining = self._session_budget.remaining if self._session_budget else request_budget
         self._headers = dict(zip(("APCA-API-KEY-ID", "APCA-API-SECRET-KEY"), keys, strict=True))
         self._opener, self._wait, self._now = opener or provider_opener(), wait, now
         self._request_after = 0.0
         self.response_seconds: list[float] = []
         self.raw_bars = 0
         self.guard = None
+
+    def _consume_request(self):
+        if self.remaining <= 0:
+            raise AcquisitionError("local request budget exhausted")
+        try:
+            self.remaining = (
+                self._session_budget.reserve() if self._session_budget else self.remaining - 1
+            )
+        except AcquisitionError:
+            self.remaining = 0
+            raise
 
     def page(self, route: str, query: dict):
         return self._page(query, route=route)
@@ -94,7 +140,7 @@ class Alpaca:
             self._request_after = monotonic() + 60 / self.rate
             if self.guard:
                 self.guard()
-            self.remaining -= 1
+            self._consume_request()
             try:
                 request = Request(route + "?" + encoded, headers=self._headers)
                 start = perf_counter()
@@ -126,8 +172,16 @@ class Alpaca:
                     "rate limit" if status == 429 else "provider unavailable", status
                 )
                 delay = retry_delay(retry_after, utc(self._now()), 0)
-            except TRANSPORT_ERRORS:
-                failure, delay = AcquisitionError("transport disconnected"), 0
+            except TRANSPORT_ERRORS as error:
+                cause = error.reason if isinstance(error, URLError) else error
+                offline = isinstance(cause, gaierror) or getattr(cause, "errno", None) in (
+                    ENETDOWN,
+                    ENETUNREACH,
+                )
+                failure = AcquisitionError(
+                    "network unavailable" if offline else "transport disconnected"
+                )
+                delay = 0
             except (ValueError, RecursionError):
                 raise AcquisitionError("invalid market-data response") from None
             if attempt == 3 or delay > 60:

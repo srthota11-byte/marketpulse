@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import asdict, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep
@@ -22,7 +22,7 @@ from market_anomaly.research.replay import ReplaySettings
 from market_anomaly.research.storage import ResearchStore, canonical
 from market_anomaly.validation.__main__ import monitor
 from market_anomaly.validation.provider import FRAMES, AcquisitionError, Alpaca, credentials_present
-from market_anomaly.validation.recorder import Recorder, backfill, latency_summary, status
+from market_anomaly.validation.recorder import Recorder, backfill, journal, latency_summary, status
 from market_anomaly.validation.simulation import demonstration
 
 from .acquisition import (
@@ -60,6 +60,7 @@ from .local import (
     watchlists,
     write_watchlist,
 )
+from .warmup import capture_history, initial_readiness, warmup_slots
 
 COMMANDS = (
     "setup",
@@ -261,6 +262,12 @@ def run_monitor(args, store, config, now):
     if args.action == "stop":
         return {"status": "stop requested" if request_stop(store) else "stopped"}
     permission(config)
+    session_run = args.action == "session"
+    history_only = args.action == "warmup"
+    if (session_run or history_only) and args.study:
+        raise ValueError("Warm-up and operational sessions are separate from the locked study")
+    if not (session_run or history_only) and (args.session_date or args.benchmark):
+        raise ValueError("Session date and benchmark require monitor session or warmup")
     plan = get(store, "prospective_studies", args.study) if args.study else None
     universe_id = plan["universe"] if plan else need(args.id, "--id for a monitoring universe")
     universe = get(store, "universes", universe_id)
@@ -271,7 +278,37 @@ def run_monitor(args, store, config, now):
     args.feed = universe["source"]["feed"]
     targets = series_for(universe)
     first, last = (date.fromisoformat(universe[key]) for key in ("start", "end"))
+    if session_run or history_only:
+        with store.connect() as db:
+            if db.execute("SELECT 1 FROM prospective_studies LIMIT 1").fetchone():
+                raise ValueError(
+                    "Use a separate operational workspace for warm-up and daily sessions"
+                )
+        day = args.session_date or now.astimezone(EASTERN).date()
+        if not first <= day <= last:
+            raise ValueError("The monitoring universe must cover the requested exchange date")
+        if session_run and day != now.astimezone(EASTERN).date():
+            raise ValueError("Start the authorized recorder on the requested exchange date")
+        first = last = day
     slots = schedule(first, last, targets[0].frame, targets[0].segment)
+    prior_slots, benchmark = (), None
+    if session_run or history_only:
+        if universe["source"]["feed"] != config["feed"] or config["feed"] != "iex":
+            raise ValueError("Operational warm-up requires the configured, authorized IEX feed")
+        if not slots:
+            raise ValueError("The exchange calendar has no regular session on the chosen date")
+        if not 0 <= args.close_grace_seconds <= 3600:
+            raise ValueError("Choose a closing grace of 0–3600 seconds")
+        if session_run and now > slots[-1].end + timedelta(seconds=args.close_grace_seconds):
+            raise ValueError("The regular session and closing grace have ended")
+        if args.feed_delay_seconds:
+            raise ValueError("Use ordinary monitor start for explicitly delayed feeds")
+        prior_slots = warmup_slots(targets, first, args.warmup_sessions)
+        if args.benchmark:
+            benchmark = next((item for item in targets if item.symbol == args.benchmark), None)
+            if benchmark is None:
+                raise ValueError("The benchmark must be in the same frozen universe")
+        args.session_date = first
     if not 0 <= args.feed_delay_seconds <= 3600 or args.interval < 5 or args.polls < 0:
         raise ValueError("Invalid polling controls")
     scope = args.scope
@@ -281,12 +318,17 @@ def run_monitor(args, store, config, now):
         raise ValueError("Choose expanded or discovery scope for candidate settings")
     if plan and args.feed_delay_seconds:
         raise ValueError("Record a deviation before changing the frozen study delivery mode")
-    if args.polls and market_session(now)["status"] != "open":
+    if not (session_run or history_only) and args.polls and market_session(now)["status"] != "open":
         return {"status": "regular session closed", "session": market_session(now), "polls": 0}
     if not credentials_present():
         raise ValueError("Load both Alpaca market-data credentials in the local environment")
-    if args.polls and not first <= now.astimezone(EASTERN).date() <= last:
+    if not history_only and args.polls and not first <= now.astimezone(EASTERN).date() <= last:
         raise ValueError("This monitoring universe does not cover today's exchange session")
+    if session_run or history_only:
+        requested = config["requests"] if args.requests is None else args.requests
+        rate = config["rate"] if args.rate is None else args.rate
+        if not 1 <= requested <= config["requests"] or not 1 <= rate <= config["rate"]:
+            raise ValueError("Session and warm-up must stay within the configured rate and budget")
     http = client(args, config)
     inputs = (
         tomllib.loads(args.discovery_config.read_text(encoding="utf-8"))
@@ -311,7 +353,7 @@ def run_monitor(args, store, config, now):
         NotificationPolicy(
             minimum_severity=args.minimum_severity or watched.get("minimum_severity", "medium"),
             quiet=args.quiet or watched.get("quiet", False),
-            max_age_seconds=int(min(900, max(60, 2 * args.interval))),
+            max_age_seconds=int(min(300 if session_run else 900, max(60, 2 * args.interval))),
         ),
         custom_rules=not plan,
     )
@@ -320,6 +362,16 @@ def run_monitor(args, store, config, now):
         if first <= today <= last:
             verify_membership(store, universe, now, only_day=today)
         http.guard = lease.guard
+        if prior_slots:
+            history_dates = sorted({slot.session for slot in prior_slots})
+            for session_day in (*history_dates, first):
+                verify_membership(store, universe, now, only_day=session_day)
+            warmup = capture_history(store, http, targets, prior_slots)
+            readiness = initial_readiness(
+                store, targets, prior_slots, slots[0], benchmark=benchmark
+            )
+            if history_only:
+                return {**warmup, "readiness": readiness}
         mode = "delayed forward polling" if args.feed_delay_seconds else "forward polling"
         recorder = Recorder(
             store,
@@ -331,6 +383,8 @@ def run_monitor(args, store, config, now):
             use_known_actions=policy != ActionPolicy.WARN,
             guard=lease.guard,
             discovery=gate,
+            warmup_slots=prior_slots,
+            benchmark=benchmark,
             scope=scope,
             publish=lambda a, f, t: inbox.alert(
                 a,
@@ -340,6 +394,20 @@ def run_monitor(args, store, config, now):
                 mode=mode,
             ),
         )
+        if prior_slots:
+            journal(
+                store,
+                recorder.namespace,
+                "readiness",
+                "ok",
+                {
+                    "mode": mode,
+                    "session": first,
+                    "readiness": {"by_symbol": readiness},
+                    "warmup": warmup,
+                },
+                datetime.now(UTC),
+            )
         if plan:
             study_entry(store, plan["id"], "started", {"namespace": recorder.namespace})
 
@@ -364,10 +432,15 @@ def run_monitor(args, store, config, now):
 
         def pause(seconds):
             remaining = seconds
+            deadline = datetime.now(UTC) + timedelta(seconds=seconds)
             while remaining > 0 and lease.tick():
                 wait = min(1.0, remaining)
                 sleep(wait)
-                remaining -= wait
+                remaining = (
+                    (deadline - datetime.now(UTC)).total_seconds()
+                    if session_run
+                    else remaining - wait
+                )
 
         def save_poll(report, day):
             if plan:
@@ -420,10 +493,14 @@ def main(argv=None):
     p.add_argument("--refresh", action="store_true")
     p.add_argument("--scope", choices=("watchlist", "expanded", "discovery"), default="watchlist")
     p.add_argument("--discovery-config", type=Path)
-    p.add_argument("--polls", type=int, default=5)
-    p.add_argument("--interval", type=float, default=60)
+    p.add_argument("--polls", type=int)
+    p.add_argument("--interval", type=float)
     p.add_argument("--stale-seconds", type=int, default=1200)
     p.add_argument("--feed-delay-seconds", type=int, default=0)
+    p.add_argument("--session-date", type=date.fromisoformat)
+    p.add_argument("--close-grace-seconds", type=int, default=900)
+    p.add_argument("--warmup-sessions", type=int, default=12)
+    p.add_argument("--benchmark", type=str.upper)
     p.add_argument("--policy", type=ActionPolicy, default=ActionPolicy.RESET)
     p.add_argument("--note")
     p.add_argument("--target-sessions", type=int, default=20)
@@ -433,6 +510,11 @@ def main(argv=None):
     p.add_argument("--minimum-severity", choices=("low", "medium", "high"))
     p.add_argument("--quiet", action="store_true")
     args = p.parse_args(argv)
+    daily_session = args.command == "monitor" and args.action == "session"
+    if args.polls is None:
+        args.polls = 0 if daily_session else 5
+    if args.interval is None:
+        args.interval = 60
     try:
         if args.command == "export":
             if args.source != "synthetic":

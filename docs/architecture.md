@@ -1,6 +1,6 @@
 # MarketPulse architecture
 
-MarketPulse is a single-user Python application with a local React interface. FastAPI serves the compiled frontend and the JSON API on one loopback origin. The CLI can supervise a recorder process on the same machine. Both use the same SQLite database.
+MarketPulse is a single-user Python application with a local React interface. FastAPI serves the compiled frontend and the JSON API on one loopback origin. The CLI can supervise a recorder process on the same machine. The operational API and recorder share a SQLite database. Strategy and movement research use separate private SQLite archives and versioned local exports.
 
 ```mermaid
 flowchart LR
@@ -23,6 +23,10 @@ flowchart LR
     Outcomes["Independent future price-event labels"] --> Eval
     Detector --> Eval
     Eval --> DB
+    DB -. "Read-only research input" .-> Lab["Execution simulator and movement evaluation"]
+    Lab --> Archive[("Separate private research stores")]
+    Archive --> Export["Versioned local JSON"]
+    Export --> UI
     DB --> API["FastAPI · bounded typed endpoints"]
     Context --> API
     API <--> UI["React and TypeScript terminal"]
@@ -37,6 +41,21 @@ flowchart LR
 | FastAPI and React for investigation | Typed API contracts and a dedicated browser UI support bounded queries, linked views, interactive charts, responsive layouts, and periodic refresh. The older Streamlit workflows remain available for diagnostics and research. |
 | Modular monolith | Acquisition, research, operations, and terminal code reuse the same contracts and evidence stores. This keeps the CLI, fixtures, automation, and UI on the same implementation without a broker or a service fleet. |
 | Statistical methods before machine learning | Versioned rules let reviewers inspect the inputs and contributions behind an alert. Learned models need distinct training and artifact rights, more representative data, and a genuinely unseen chronological test. |
+
+## Product boundaries
+
+| Workspace | Purpose | State |
+| --- | --- | --- |
+| Market intelligence | Overview, scanner, security investigation, radar, events and corporate disclosures | Reads operational evidence with freshness and source context |
+| Research | Detector comparisons, dataset coverage, Strategy Lab, Movement Intelligence and experiment history | Evaluates chronological datasets and locally opened reports. Experimental qualifications have no path to operational notifications. |
+| Operations | Watchlists, notifications, recorder health, readiness, preferences and post-close reporting | Manages the local recorder and shared operational database. Explicit acquisition enables authorized network requests. |
+
+The supervised recorder has a single database writer lease, a durable request
+ledger, bounded recovery, missing-only historical warm-up, and a closing
+reconciliation period. The synthetic mode uses the same observation, event,
+API and presentation contracts. The standalone research CLI reads approved
+archived evidence, models execution constraints, and preserves rejected
+candidates and sealed partition boundaries.
 
 ## Time and provenance
 

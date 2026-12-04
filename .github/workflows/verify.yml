@@ -102,6 +102,8 @@ jobs:
           version: '0.13.10'
           python-version: '3.12.16'
           enable-cache: false
+      - name: Install pinned Python before offline snapshot verification
+        run: uv python install 3.12.16
       - name: Stage and verify the reviewed publication snapshot
         run: |
           uv run --no-project --offline --python 3.12.16 python scripts/publication_snapshot.py build "$RUNNER_TEMP/marketpulse-public"

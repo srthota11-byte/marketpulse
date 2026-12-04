@@ -22,6 +22,7 @@ from .market_research import evaluate_market
 from .outcomes import PROFILES, TradingClock, evaluate_timing, label
 from .provider import FRAMES, AcquisitionError, Alpaca, credentials_present
 from .recorder import Recorder, backfill, journal, status
+from .session import monitor_session
 from .simulation import benchmark, demonstration
 
 DEFAULT_DB = Path("local/phase3/monitor.sqlite3")
@@ -84,6 +85,19 @@ def monitor(
     wait=sleep,
     now_utc=lambda: datetime.now(UTC),
 ):
+    if getattr(args, "session_date", None) is not None:
+        return monitor_session(
+            store,
+            client,
+            universe,
+            slots,
+            args,
+            recorder=recorder,
+            check=check,
+            on_poll=on_poll,
+            wait=wait,
+            now=now_utc,
+        )
     delay = timedelta(seconds=args.feed_delay_seconds)
     mode = "delayed forward polling" if delay else "forward polling"
     recorder = recorder or Recorder(store, universe, slots, client, mode=mode)

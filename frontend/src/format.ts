@@ -1,12 +1,14 @@
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2, minimumFractionDigits: 2 })
 const count = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 })
-const marketTime = new Intl.DateTimeFormat('en-US', {
+const marketTimeOptions: Intl.DateTimeFormatOptions = {
   hour: '2-digit',
   minute: '2-digit',
   hour12: false,
   timeZone: 'America/New_York',
-})
+}
+const marketTime = new Intl.DateTimeFormat('en-US', marketTimeOptions)
+const exactMarketTime = new Intl.DateTimeFormat('en-US', { ...marketTimeOptions, second: '2-digit' })
 const shortDate = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: 'numeric',
@@ -23,6 +25,11 @@ export const multifold = (value?: number | null) => (value == null ? dash : numb
 export const time = (value?: string | null) => (value ? marketTime.format(new Date(value)) : dash)
 export const dateTime = (value?: string | null) =>
   value ? `${shortDate.format(new Date(value))}, ${time(value)} ET` : dash
+export const exactDateTime = (value?: string | null) => {
+  if (!value) return dash
+  const date = new Date(value)
+  return `${shortDate.format(date)}, ${exactMarketTime.format(date)} ET`
+}
 export const human = (value: string) =>
   value ? value[0].toUpperCase() + value.slice(1).replace(/[-_]/g, ' ') : dash
 export function age(ts?: string | null, now = Date.now()) {

@@ -101,6 +101,7 @@ class ReplayEngine:
         decision_start: date | None = None,
         decision_end: date | None = None,
         benchmark: Series | None = None,
+        monitor_benchmark: bool = False,
         sectors: dict[Series, Series] | None = None,
         floors: dict[Method, float] | None = None,
         retain_features: bool = True,
@@ -117,7 +118,9 @@ class ReplayEngine:
             raise ValueError("A replay only uses a single timeframe and session segment")
         if Method.PHASE_ONE in methods and targets[0].frame != Frame.DAY:
             raise ValueError("The Phase 1 detector supports daily bars only")
-        if benchmark in targets or any(a == b for a, b in sectors.items()):
+        if (benchmark in targets and not monitor_benchmark) or any(
+            a == b for a, b in sectors.items()
+        ):
             raise ValueError("A security cannot be its own benchmark")
         self.grid, self.targets, self.settings = Grid(slots), frozenset(targets), settings
         self.benchmark, self.sectors = benchmark, sectors
@@ -226,6 +229,7 @@ class ReplayEngine:
                 if not any(tracker.has_active(series) for tracker in self.trackers.values()):
                     continue
             sector = self.sectors.get(series)
+            benchmark = self.benchmark if series != self.benchmark else None
             f = features_at(
                 bar,
                 i,
@@ -233,11 +237,9 @@ class ReplayEngine:
                 self.visible[series],
                 self.settings.features,
                 self._actions[series.identity],
-                benchmark=self.visible.get(self.benchmark) if self.benchmark else None,
+                benchmark=self.visible.get(benchmark) if benchmark else None,
                 sector=self.visible.get(sector) if sector else None,
-                benchmark_blocked=set(self._actions[self.benchmark.identity])
-                if self.benchmark
-                else None,
+                benchmark_blocked=set(self._actions[benchmark.identity]) if benchmark else None,
                 sector_blocked=set(self._actions[sector.identity]) if sector else None,
             )
             if (at - bar.slot.end).total_seconds() > self.settings.directional.age_limit(

@@ -220,6 +220,29 @@ export interface System {
   stale_symbols: string[]
   session: { status: string; reason?: string; opens_at?: string; closes_at?: string }
   recorder: { status: string; heartbeat?: string }
+  session_health?: {
+    process_id?: number
+    last_timely_observation_end?: string
+    last_successful_persistence?: string
+    consecutive_failures?: number
+    disconnected_seconds?: number
+    session_expected?: number
+    session_received?: number
+    session_timely?: number
+    session_missing?: number
+  }
+  detector_readiness?: Record<string, {
+    status: string
+    historical_observations?: number
+    historical_expected?: number
+    matched_volume_observations?: number
+    required_volume_observations?: number
+    contiguous_prior_observations?: number
+    required_return_observations?: number
+    latest_flags?: Record<string, boolean>
+    eligible_categories?: string[]
+    missing_reasons?: string[]
+  }>
   database: string
   schema_version: number
   limitations: string[]

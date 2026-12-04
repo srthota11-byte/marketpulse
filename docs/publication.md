@@ -8,7 +8,7 @@
 
 **README presentation** Lead with the synthetic scanner screenshot. Put the complete credential-free quick start above the architecture, research, and verification details. Link the screenshot to the gallery and link the launch section to the walkthrough. [README](../README.md) · [Gallery](demo-gallery.md) · [Walkthrough](demo-walkthrough.md)
 
-**Release title** MarketPulse 1.0.0 Release Candidate 2
+**Release title** MarketPulse 1.0.0 Release Candidate 3
 
 ## Proposed release notes
 
@@ -17,10 +17,13 @@ MarketPulse combines price and volume anomaly detection, local monitoring infras
 - Investigate ranked anomalies in the scanner, radar, candlestick chart, and persistent event timeline.
 - Inspect original detector evidence, dated disclosure associations, and distinct source and local receipt times.
 - Configure local watchlists and alert rules, and verify the inbox with an explicit test notification.
-- Compare six statistical methods against independent outcomes in the synthetic research workspace.
+- Compare statistical detection methods against independently defined outcomes.
+- Open synthetic Strategy Lab and Movement Intelligence reports locally. Review benchmark
+  comparisons, gross and net results, execution sensitivity, false alerts, and timing uncertainty.
+- Keep the observed detector evidence and correction history distinct from experimental qualification.
 - Reproduce the build and demo from locked dependencies. Consult the verification report for local test, browser, build, and performance evidence.
 
-Authenticated historical access was checked privately. Broader regular-session monitoring verification and the 20-session prospective study remain open. The local release candidate covers software and publication-snapshot verification. [Install and run](../README.md#quick-start) · [Performance](performance.md)
+Live IEX capture has private operational evidence. The full reliability qualification and locked prospective study remain open. The local candidate covers software and publication-snapshot verification. Only synthetic research examples are included. [Install and run](../README.md#quick-start) · [Performance](performance.md)
 
 ## Checklist for an eventual publication decision
 
@@ -40,8 +43,8 @@ The GitHub description, title, and release notes are draft copy. The project has
 From the private repository, prepare and verify a fresh sibling directory. The builder uses a reviewed list of exact file paths, requires an unused destination outside the source tree, and creates a manifest with SHA-256 hashes.
 
 ```sh
-python3 scripts/publication_snapshot.py build ../MarketPulse-public-rc2
-python3 scripts/publication_snapshot.py verify ../MarketPulse-public-rc2
+python3 scripts/publication_snapshot.py build ../MarketPulse-public-rc3
+python3 scripts/publication_snapshot.py verify ../MarketPulse-public-rc3
 ```
 
 Review the manifest and independently test a copy of the snapshot using the README commands. Keep the delivery snapshot unchanged during testing so the manifest continues to cover exactly the reviewed files. Compare the final package archives and the frontend build with the reviewed source.
