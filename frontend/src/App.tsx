@@ -28,23 +28,39 @@ import { EventsPage, NotificationsPage, SettingsPage, WatchlistPage } from './wo
 const ResearchPage = lazy(() => import('./research').then((module) => ({ default: module.ResearchPage })))
 const CatalystPage = lazy(() => import('./catalyst-page').then((module) => ({ default: module.CatalystPage })))
 
-const nav = [
-  { path: 'overview', label: 'Market overview', icon: CircleGauge },
-  { path: 'scanner', label: 'Anomaly scanner', icon: Activity },
-  { path: 'radar', label: 'Anomaly radar', icon: Radar },
-  { path: 'security', label: 'Stock investigation', icon: ChartCandlestick },
-  { path: 'events', label: 'Event intelligence', icon: Workflow },
-  { path: 'catalysts', label: 'Catalyst intelligence', icon: FileSearch },
-  { path: 'watchlists', label: 'Watchlists', icon: ListFilter },
-  { path: 'notifications', label: 'Notifications', icon: Bell },
-  { path: 'research', label: 'Research', icon: FlaskConical },
-  { path: 'settings', label: 'System health', icon: Settings2 },
+const navGroups = [
+  {
+    id: 'market-intelligence',
+    label: 'Market intelligence',
+    items: [
+      { path: 'overview', label: 'Market overview', icon: CircleGauge },
+      { path: 'scanner', label: 'Anomaly scanner', icon: Activity },
+      { path: 'security', label: 'Stock investigation', icon: ChartCandlestick },
+      { path: 'radar', label: 'Anomaly radar', icon: Radar },
+      { path: 'events', label: 'Event intelligence', icon: Workflow },
+      { path: 'catalysts', label: 'Catalyst intelligence', icon: FileSearch },
+    ],
+  },
+  {
+    id: 'quantitative-research',
+    label: 'Quantitative research',
+    items: [{ path: 'research', label: 'Research', icon: FlaskConical }],
+  },
+  {
+    id: 'operations',
+    label: 'Operations',
+    items: [
+      { path: 'watchlists', label: 'Watchlists', icon: ListFilter },
+      { path: 'notifications', label: 'Notifications', icon: Bell },
+      { path: 'settings', label: 'System health', icon: Settings2 },
+    ],
+  },
 ] as const
 
 function route() {
   const [name, query] = window.location.hash.slice(2).split('?')
   return {
-    name: nav.some((item) => item.path === name) ? name : 'overview',
+    name: navGroups.some((group) => group.items.some((item) => item.path === name)) ? name : 'overview',
     params: new URLSearchParams(query),
   }
 }
@@ -293,23 +309,30 @@ export function App() {
           </button>
         </div>
         <nav id="primary-navigation" aria-label="Main navigation">
-          {nav.map((item) => (
-            <a
-              key={item.path}
-              title={collapsed ? item.label : undefined}
-              onClick={() => setMenuOpen(false)}
-              href={`#/${item.path}`}
-              aria-current={item.path === page.name ? 'page' : undefined}
-            >
-              <item.icon size={17} aria-hidden="true" />
-              <span className="nav-text">{item.label}</span>
-              {item.path === 'notifications' && !!inbox.data?.unread && (
-                <b>
-                  {inbox.data.unread}
-                  <span className="visually-hidden"> unread</span>
-                </b>
-              )}
-            </a>
+          {navGroups.map((group) => (
+            <div key={group.id} className="navigation-group" role="group" aria-labelledby={group.id}>
+              <span id={group.id} className="navigation-group-title">
+                {group.label}
+              </span>
+              {group.items.map((item) => (
+                <a
+                  key={item.path}
+                  title={collapsed ? item.label : undefined}
+                  onClick={() => setMenuOpen(false)}
+                  href={`#/${item.path}`}
+                  aria-current={item.path === page.name ? 'page' : undefined}
+                >
+                  <item.icon size={17} aria-hidden="true" />
+                  <span className="nav-text">{item.label}</span>
+                  {item.path === 'notifications' && !!inbox.data?.unread && (
+                    <b>
+                      {inbox.data.unread}
+                      <span className="visually-hidden"> unread</span>
+                    </b>
+                  )}
+                </a>
+              ))}
+            </div>
           ))}
         </nav>
         <div className="sidebar-foot">

@@ -5,11 +5,12 @@ import type { Dataset, Evaluation, Metrics, ResearchIndex, Study, StudyIndex } f
 import { Empty, Panel, ResourceState } from './components'
 import { dateTime, decimal, human, integer, pct } from './format'
 import { Heading } from './market'
+import { StrategyLab } from './strategy-lab'
 import './research.css'
 
 type DetectorRows = [string, Metrics][]
 
-const sections = ['Evaluation', 'Coverage', 'Prospective', 'Replay history'] as const
+const sections = ['Evaluation', 'Coverage', 'Prospective', 'Replay history', 'Strategy Lab'] as const
 
 function Interval({ range }: { range?: number[] | null }) {
   return range?.length === 2 ? (
@@ -22,8 +23,9 @@ function Interval({ range }: { range?: number[] | null }) {
 }
 
 export function ResearchPage() {
-  const index = useResource<ResearchIndex>(url('research'), 30_000)
   const [section, setSection] = useState<(typeof sections)[number]>('Evaluation')
+  const isStrategyLab = section === 'Strategy Lab'
+  const index = useResource<ResearchIndex>(isStrategyLab ? null : url('research'), 30_000)
   return (
     <div className="research-workspace">
       <Heading
@@ -37,7 +39,8 @@ export function ResearchPage() {
           </button>
         ))}
       </div>
-      <ResourceState resource={index}>
+      <StrategyLab hidden={!isStrategyLab} />
+      {!isStrategyLab && <ResourceState resource={index}>
         {(data) => {
           if (section === 'Coverage') return <Coverage datasets={data.datasets} />
           if (section === 'Prospective') return <Prospective studies={data.studies} />
@@ -81,7 +84,7 @@ export function ResearchPage() {
             )
           return <Comparison evaluations={data.evaluations} datasets={data.datasets} />
         }}
-      </ResourceState>
+      </ResourceState>}
     </div>
   )
 }

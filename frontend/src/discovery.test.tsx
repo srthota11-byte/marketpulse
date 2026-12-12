@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Alert, AlertRule, Source } from './api'
 import { RadarPanel } from './discovery'
@@ -106,6 +106,8 @@ describe('Discovery and operational rules', () => {
     vi.useFakeTimers()
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     let current = alert('SIM-FIRST', 0.02, 3)
+    current.security.end = '2025-04-11T15:45:00Z'
+    current.security.observed_at = '2025-04-11T15:45:02Z'
     const fetcher = vi.fn(async (path: string) => {
       if (path.endsWith('/discovery')) return Response.json({ candidates: [] })
       if (path.startsWith('/api/context/alerts/'))
@@ -124,6 +126,10 @@ describe('Discovery and operational rules', () => {
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(screen.getByRole('link', { name: /SIM-FIRST.*return/ })).toBeTruthy()
+    const evidence = within(screen.getByRole('heading', { name: 'Selected alert' }).closest('section')!)
+    expect(evidence.getByText('Apr 11, 11:45:00 ET')).toBeTruthy()
+    expect(evidence.getByText('Apr 11, 11:45:02 ET')).toBeTruthy()
+    expect(evidence.getByText('Apr 11, 11:45:04 ET')).toBeTruthy()
     current = alert('SIM-NEXT', 0.05, 4)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(12_000)

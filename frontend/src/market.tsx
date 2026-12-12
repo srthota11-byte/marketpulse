@@ -30,7 +30,7 @@ import {
   securityUrl,
 } from './components'
 import { categoryTabs, DiscoveryPanel, RadarPanel } from './discovery'
-import { age, dateTime, decimal, human, integer, money, multifold, pct, short } from './format'
+import { age, dateTime, decimal, exactDateTime, human, integer, money, multifold, pct, short } from './format'
 
 export function Heading({
   title,
@@ -434,7 +434,7 @@ export function Scanner({
     <>
       <Heading
         title="Anomaly scanner"
-        description="Review ranked alerts and the observations behind each signal."
+        description="Review ranked anomalies and the observations that triggered them."
       >
         <div className="form-buttons">
           <button
@@ -619,8 +619,7 @@ export function Scanner({
       )}
       <DiscoveryPanel source={source} />
       <p className="footnote">
-        Scores rank unusual trading activity. They do not estimate investment returns or provide evidence of
-        manipulation.
+        Scores rank unusual trading activity against the detector’s baselines. Review timestamps and data quality before interpreting an alert.
       </p>
     </>
   )
@@ -636,7 +635,7 @@ function AlertEvidence({ alert }: { alert: Alert }) {
       <h3>{human(alert.category)}</h3>
       <div className="evidence-readings">
         <div>
-          <span>Score</span>
+          <span>Anomaly score</span>
           <strong className="mono score">{decimal(alert.score)}</strong>
         </div>
         <div>
@@ -654,8 +653,16 @@ function AlertEvidence({ alert }: { alert: Alert }) {
           <dd>{human(alert.state)}</dd>
         </div>
         <div>
+          <dt>Bar completed</dt>
+          <dd className="mono">{exactDateTime(alert.security.end)}</dd>
+        </div>
+        <div>
+          <dt>Bar available</dt>
+          <dd className="mono">{exactDateTime(alert.security.observed_at)}</dd>
+        </div>
+        <div>
           <dt>Detected</dt>
-          <dd className="mono">{dateTime(alert.detected_at)}</dd>
+          <dd className="mono">{exactDateTime(alert.detected_at)}</dd>
         </div>
         <div>
           <dt>Data quality</dt>

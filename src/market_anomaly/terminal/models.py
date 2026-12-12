@@ -183,6 +183,8 @@ class SystemStatus(BaseModel):
     stale_symbols: list[str]
     session: Record
     recorder: Record
+    session_health: Record = Field(default_factory=dict)
+    detector_readiness: dict[str, Record] = Field(default_factory=dict)
     database: Literal["available"]
     schema_version: int
     limitations: list[str]

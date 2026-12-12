@@ -926,6 +926,8 @@ export function SettingsPage({
         'Database schema': system.schema_version,
       }
     : {}
+  const daily = system?.session_health
+  const readiness = Object.entries(system?.detector_readiness ?? {})
   const coverage: Record<string, string | number> = system
     ? {
         Recorder: human(system.recorder.status),
@@ -938,6 +940,16 @@ export function SettingsPage({
         'Monitoring universe': system.universe_scope ? human(system.universe_scope) : 'Unavailable',
         'Missing slots in latest poll': `${Object.values(system.missing_by_symbol).reduce((a, b) => a + b, 0)} / ${system.expected_slots_in_poll ?? '—'}`,
         'Stale securities': system.stale_symbols.join(', ') || 'None reported',
+        ...(daily?.process_id == null ? {} : {
+          Process: daily.process_id,
+          'Last timely bar': dateTime(daily.last_timely_observation_end),
+          'Last successful persistence': dateTime(daily.last_successful_persistence),
+          'Session coverage': `${daily.session_received ?? 0} / ${daily.session_expected ?? 0}`,
+          'Timely coverage': `${daily.session_timely ?? 0} / ${daily.session_expected ?? 0}`,
+          'Missing session bars': daily.session_missing ?? 0,
+          'Consecutive failures': daily.consecutive_failures ?? 0,
+          'Observed disconnection': `${decimal(daily.disconnected_seconds ?? 0)} s`,
+        }),
       }
     : {}
   return (
@@ -990,6 +1002,33 @@ export function SettingsPage({
         <Panel title="Provider and local system">
           {system ? <StatusList values={connection} /> : <Empty>Connection status is unavailable.</Empty>}
         </Panel>
+        {readiness.length > 0 && (
+          <Panel title="Detector readiness">
+            <div className="table-wrap">
+              <table aria-label="Detector readiness by security">
+                <thead>
+                  <tr><th>Security</th><th>Status</th><th>Prior bars</th><th>Volume samples</th><th>Return history</th><th>Features</th><th>Quality and eligible categories</th></tr>
+                </thead>
+                <tbody>
+                  {readiness.map(([symbol, row]) => (
+                    <tr key={symbol}>
+                      <th scope="row">{symbol}</th>
+                      <td>{human(row.status)}</td>
+                      <td>{row.historical_observations ?? '—'} / {row.historical_expected ?? '—'}</td>
+                      <td>{row.matched_volume_observations ?? '—'} / {row.required_volume_observations ?? '—'}</td>
+                      <td>{row.contiguous_prior_observations ?? '—'} / {row.required_return_observations ?? '—'}</td>
+                      <td>{row.latest_flags
+                        ? [['relative_volume', 'Relative volume'], ['return_baseline', 'Return baseline'], ['volatility', 'Volatility'], ['momentum', 'Momentum'], ['benchmark', 'Benchmark']]
+                          .map(([key, label]) => `${label}: ${row.latest_flags?.[key] ? 'available' : 'unavailable'}`).join(' · ')
+                        : 'Awaiting live evaluation'}</td>
+                      <td>{[...(row.missing_reasons ?? []), ...(row.eligible_categories ?? [])].join(' · ') || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Panel>
+        )}
         <div className="settings-details">
           <Panel title="Data limitations" action={<CircleHelp size={16} className="muted" />}>
             {system ? (
